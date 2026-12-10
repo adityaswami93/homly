@@ -39,6 +39,7 @@ documents/005-messages/
 | 039 | supabase-connection-retries | Dashboard 500s from Supabase HTTP/2 GOAWAYs: one retrying Supabase client for the backend, 503 instead of a silent "no household", trailing-slash-safe API base URL | 🔄 In Review |
 | 040 | service-role-key-audit | Security audit of every `SUPABASE_KEY` use: super-admin flag moved off the user-writable `user_metadata` claim, `/setup/reset-qr` and `/webhook/whatsapp` auth holes closed, `INTERNAL_KEY` default removed, service role key removed from the WhatsApp bot | 🔄 In Review |
 | 041 | wa-session-clobber | Bot unpaired itself when a reconnect's session load failed (backend restarting/503) or was truncated at PostgREST's 1000-row cap — fresh creds overwrote the real ones | 🔄 In Review |
+| 043 | internal-key-fallback | Last copy-pasted `INTERNAL_KEY` check (`/internal/shopping-list`) still fell back to the published `homly-internal` default; swapped to `require_internal_key()` plus a source-scan test against future copies | 🔄 In Review |
 
 > **The 025–036 gap is a warning, not a precedent.** Roughly a dozen features —
 > the pantry confirmation flow, household chores, MCP data queries, the Alembic

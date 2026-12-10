@@ -5,6 +5,7 @@ from datetime import date, timedelta
 from collections import defaultdict
 from dotenv import load_dotenv
 
+from services.internal_auth import require_internal_key
 from services.price_history import compute_price_insights
 
 load_dotenv()
@@ -378,9 +379,7 @@ def delete_shopping_list_item(canonical_name: str, request: Request):
 @router.get("/internal/shopping-list")
 async def get_shopping_list_internal(request: Request):
     """Called by WhatsApp bot to get shopping list."""
-    key = request.headers.get("X-Internal-Key")
-    if key != os.getenv("INTERNAL_KEY", "homly-internal"):
-        raise HTTPException(status_code=403, detail="Forbidden")
+    require_internal_key(request)
     user_id = os.getenv("HOMLY_USER_ID")
     member  = supabase.table("household_members")\
         .select("household_id")\

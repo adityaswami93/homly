@@ -331,8 +331,8 @@ npm run dev
   public internet, so its three database operations go through `/internal/settings`,
   `/internal/reminders` and `/internal/wa-auth/*` instead
 - **Internal endpoints** (`/internal/*`) — validated via `X-Internal-Key`, not JWT, through
-  `services/internal_auth.py`. It has no default — if `INTERNAL_KEY` is unset, it refuses
-  requests with 503. `/setup/*` is **not** in this group — those are ordinary JWT endpoints,
+  `services/internal_auth.py`, the only code that reads the key (a test enforces this). It
+  has no default — if `INTERNAL_KEY` is unset, every internal request is refused with 503. `/setup/*` is **not** in this group — those are ordinary JWT endpoints,
   and `/setup/reset-qr` additionally requires household admin
 - **MCP clients** — per-household keys from `POST /mcp/keys` (admin only), stored as SHA-256
   hashes and independently revocable. The local server sends the key as a bearer token; the

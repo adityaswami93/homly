@@ -13,6 +13,9 @@ which meant an unset INTERNAL_KEY in production left every internal endpoint
 guarded by a string published in this repository.
 """
 
+import re
+from pathlib import Path
+
 import pytest
 from fastapi import HTTPException
 
@@ -92,3 +95,31 @@ def test_has_internal_key_matches(monkeypatch):
     assert has_internal_key(_Req({"X-Internal-Key": "s3cret"})) is True
     assert has_internal_key(_Req({"X-Internal-Key": "wrong"})) is False
     assert has_internal_key(_Req({})) is False
+
+
+# ── No second copy of the check anywhere in the backend ─────────────────────
+#
+# The tests above only prove internal_auth.py is right. The original bug was a
+# check copy-pasted into routers, and one copy survived the cleanup in 040:
+# api/routers/insights.py's /internal/shopping-list still read
+# os.getenv("INTERNAL_KEY", "homly-internal") until 043. Unit tests on the
+# shared helper could never have caught that, so this scans the source.
+
+_BACKEND_ROOT = Path(__file__).resolve().parent.parent
+_SKIP_DIRS = {"tests", "venv", ".venv", "node_modules", "__pycache__", "scratch"}
+_READS_INTERNAL_KEY = re.compile(r"""(getenv|environ(\.get)?)\s*[\(\[]\s*["']INTERNAL_KEY["']""")
+
+
+def test_only_internal_auth_reads_internal_key_from_env():
+    offenders = []
+    for path in _BACKEND_ROOT.rglob("*.py"):
+        rel = path.relative_to(_BACKEND_ROOT)
+        if _SKIP_DIRS.intersection(rel.parts) or rel == Path("services/internal_auth.py"):
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if _READS_INTERNAL_KEY.search(line):
+                offenders.append(f"{rel}:{lineno}: {line.strip()}")
+    assert not offenders, (
+        "Read INTERNAL_KEY only through services/internal_auth.py "
+        "(require_internal_key / has_internal_key):\n" + "\n".join(offenders)
+    )

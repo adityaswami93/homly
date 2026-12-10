@@ -1,11 +1,9 @@
-import os
 from fastapi import APIRouter, Request, HTTPException
 from services.db import get_supabase
 from datetime import date, timedelta
 from collections import defaultdict
 from dotenv import load_dotenv
 
-from services.internal_auth import require_internal_key
 from services.price_history import compute_price_insights
 
 load_dotenv()
@@ -375,24 +373,3 @@ def delete_shopping_list_item(canonical_name: str, request: Request):
         .execute()
     return {"status": "ok"}
 
-
-@router.get("/internal/shopping-list")
-async def get_shopping_list_internal(request: Request):
-    """Called by WhatsApp bot to get shopping list."""
-    require_internal_key(request)
-    user_id = os.getenv("HOMLY_USER_ID")
-    member  = supabase.table("household_members")\
-        .select("household_id")\
-        .eq("user_id", user_id)\
-        .execute()
-    if not member.data:
-        raise HTTPException(status_code=404, detail="No household")
-    household_id = member.data[0]["household_id"]
-
-    manual      = supabase.table("shopping_list")\
-        .select("*")\
-        .eq("household_id", household_id)\
-        .eq("checked",      False)\
-        .execute()
-    suggestions = generate_suggestions(household_id)
-    return {"items": manual.data, "suggestions": suggestions}

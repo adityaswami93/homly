@@ -1,16 +1,21 @@
-# 043 — Last `INTERNAL_KEY` fallback removed — Release
+# 043 — Last `INTERNAL_KEY` fallback removed, dead endpoint deleted — Release
 
 ## What was built
 
-`GET /internal/shopping-list` no longer accepts the publicly known `homly-internal` key
-when `INTERNAL_KEY` is unset. It now uses the shared `require_internal_key()`, like every
-other internal endpoint: 503 if the key isn't configured, 403 if it doesn't match.
+`GET /internal/shopping-list` is deleted. It had no callers: the bot stopped using it on
+2026-05-21, and the dashboard uses `/insights/shopping-list`. It also fell back to the
+publicly known `homly-internal` key when `INTERNAL_KEY` was unset. Its JWT-middleware
+exemption is removed with it, and a new test fails CI if any exempt path has no route
+behind it.
 
 ## Files changed
 
-- `backend/api/routers/insights.py` — inline key check replaced with `require_internal_key()`
+- `backend/api/routers/insights.py` — endpoint deleted, along with the now-unused `os` import
+- `backend/api/middleware/auth.py` — `/internal/shopping-list` removed from `SKIP_AUTH_PATHS`
+- `backend/.env.example` — `HOMLY_USER_ID` removed (its only reader was this endpoint)
 - `backend/tests/test_internal_auth.py` — new source-scan test: only
   `services/internal_auth.py` may read `INTERNAL_KEY`
+- `backend/tests/test_skip_auth_paths.py` — new: every `SKIP_AUTH_PATHS` entry must have a route
 - `documents/043-internal-key-fallback/` — this entry
 - `documents/README.md` — index row
 
@@ -20,8 +25,8 @@ None.
 
 ## Environment variables
 
-None new. `INTERNAL_KEY` must already be set in production; `040` made it required for
-every other internal endpoint.
+None new. `HOMLY_USER_ID` is no longer read by anything; you can delete it from the
+backend's Railway variables (leaving it set does no harm).
 
 ## Deployment steps
 
@@ -34,11 +39,9 @@ calls this endpoint.
 curl -i -H "X-Internal-Key: homly-internal" https://<backend>/internal/shopping-list
 ```
 
-Expect `403` (key set, wrong value) or `503` (key unset). The old code returned `200` when
-`INTERNAL_KEY` was unset.
+Expect `401` from the JWT middleware: the path is no longer exempt and no longer exists.
+Before 043 it returned `200` when `INTERNAL_KEY` was unset, and `403` otherwise.
 
 ## Known issues
 
-- `/internal/shopping-list` appears to have no callers and resolves its household from
-  `HOMLY_USER_ID` rather than the request, which is a single-tenant leftover. It's a
-  candidate for deletion; see `implementation.md`.
+None.

@@ -1,4 +1,4 @@
-# 043 — Last `INTERNAL_KEY` fallback removed
+# 043 — Last `INTERNAL_KEY` fallback removed, dead endpoint deleted
 
 ## Problem
 
@@ -50,20 +50,42 @@ the literal name `INTERNAL_KEY`. Indirection (a variable holding the name, a set
 object) would slip past it. That's acceptable for a guard against copy-paste, which is how
 this bug was actually introduced.
 
-**Deliberately not done: deleting the endpoint.** Nothing calls `/internal/shopping-list`.
-The bot (`backend/whatsapp/index.js`) never requests it, and the dashboard uses
-`/insights/shopping-list`. Its `HOMLY_USER_ID` lookup is also wrong for a multi-tenant
-deployment. It is very likely dead and should probably be removed, but removing an
-endpoint is a separate decision from closing an auth hole, and I couldn't confirm that no
-deployed or external caller depends on it. Left for a follow-up.
+### Second step: deleting the endpoint
+
+Fixing the check closed the hole. The endpoint itself was dead, so it's now gone:
+
+- **No callers.** Neither the bot on `main` (`backend/whatsapp/index.js`) nor the
+  dashboard (which uses `/insights/shopping-list`) references it. The bot stopped calling
+  it in `803d45b` (2026-05-21, "Rebuild WhatsApp integration on Green API"). Ten old
+  `claude/*` branches still have a bot that calls it, but every one of them stopped
+  updating on or before 2026-05-17, before that rebuild, so none is a plausible deploy.
+- **Wrong for multi-tenant.** It picked its household from the `HOMLY_USER_ID` env var,
+  not from the request, so it couldn't serve more than one household even if something
+  called it.
+
+Removed along with it:
+
+- **The `"/internal/shopping-list"` entry in `SKIP_AUTH_PATHS`** (`api/middleware/auth.py`).
+  **This is the part that matters.** A JWT exemption for a path with no route looks
+  harmless, but it's an unauthenticated slot: whoever later adds a route at that path gets
+  an endpoint the middleware silently skips. A new test,
+  `tests/test_skip_auth_paths.py`, fails CI if any exemption has no route behind it. When
+  it was added, every other entry already had one.
+- **`HOMLY_USER_ID`** from `backend/.env.example`. This endpoint was its only reader.
+- **`import os`** from `insights.py`, which this endpoint was the only user of.
+
+Kept: `generate_suggestions()`. `GET /insights/shopping-list` still uses it.
 
 ## Verification
 
 - With the fix: `tests/test_internal_auth.py` passes, 10 tests.
+- After the deletion: `tests/test_internal_auth.py` and `tests/test_skip_auth_paths.py`
+  pass, 12 tests. With the old `auth.py` restored, the exemption test fails and names
+  `/internal/shopping-list`.
 - With `insights.py` reverted to the old code: the new test fails, naming
   `api/routers/insights.py:382`.
 - `ruff check .` (CI's pinned ruff 0.15.8) passes on the whole backend, and both touched
   files compile.
-- Not done: no request against a running server. The endpoint wasn't exercised end to
-  end, because importing the router needs live Supabase credentials. The change is a
-  one-line swap to the helper that the other internal endpoints already use.
+- Not done: no request against a running server. Importing the app needs live Supabase
+  credentials, so neither the fix nor the deletion was exercised end to end. The route
+  scan in `test_skip_auth_paths.py` reads the source for the same reason.

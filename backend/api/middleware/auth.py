@@ -33,7 +33,6 @@ SKIP_AUTH_PATHS = [
     # exempt made it callable by anyone on the internet — and it drops the
     # shared WhatsApp session for every household at once. It is a normal
     # JWT-authenticated, admin-only endpoint now (api/routers/setup.py).
-    "/internal/shopping-list",
     "/internal/pantry",
     "/internal/graph-invoke",
     "/internal/commands",

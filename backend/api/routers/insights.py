@@ -1,4 +1,3 @@
-import os
 from fastapi import APIRouter, Request, HTTPException
 from services.db import get_supabase
 from datetime import date, timedelta
@@ -374,26 +373,3 @@ def delete_shopping_list_item(canonical_name: str, request: Request):
         .execute()
     return {"status": "ok"}
 
-
-@router.get("/internal/shopping-list")
-async def get_shopping_list_internal(request: Request):
-    """Called by WhatsApp bot to get shopping list."""
-    key = request.headers.get("X-Internal-Key")
-    if key != os.getenv("INTERNAL_KEY", "homly-internal"):
-        raise HTTPException(status_code=403, detail="Forbidden")
-    user_id = os.getenv("HOMLY_USER_ID")
-    member  = supabase.table("household_members")\
-        .select("household_id")\
-        .eq("user_id", user_id)\
-        .execute()
-    if not member.data:
-        raise HTTPException(status_code=404, detail="No household")
-    household_id = member.data[0]["household_id"]
-
-    manual      = supabase.table("shopping_list")\
-        .select("*")\
-        .eq("household_id", household_id)\
-        .eq("checked",      False)\
-        .execute()
-    suggestions = generate_suggestions(household_id)
-    return {"items": manual.data, "suggestions": suggestions}

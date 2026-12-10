@@ -110,7 +110,7 @@ homly/
 │   │       ├── messages.py          # POST /messages/send, GET /internal/messages (bot polling)
 │   │       ├── internal.py          # POST /internal/qr, /internal/connected, GET /internal/qr-status
 │   │       ├── setup.py             # GET /setup/state, POST /setup/group, /setup/reset-qr, SSE /setup/qr-stream
-│   │       ├── insurance.py         # GET/POST/PUT/DELETE /insurance, GET /internal/insurance/renewals
+│   │       ├── insurance.py         # GET/POST/PUT/DELETE /insurance
 │   │       ├── tasks.py             # GET/POST/PATCH/DELETE /tasks (chores), /tasks/leave-requests,
 │   │       │                        #   /tasks/helper-profile, /tasks/onboarding/suggest+confirm
 │   │       ├── mcp_data.py          # GET /mcp/data/* — per-household-key-authenticated data-query endpoints
@@ -177,8 +177,10 @@ homly/
 │   │   │                           # (HTTP, for the local stdio server) and mcp_server/remote.py (in-process)
 │   │   ├── chores.py               # chore_due_today() — shared by tasks.py, tasks_agent.py, whatsapp_scheduler.py
 │   │   ├── shopping_list.py        # add_auto_item() — shared by recipe.py, homly_graph.py, pantry_agent.py, tasks_agent.py
-│   │   └── whatsapp_scheduler.py   # APScheduler cron jobs: weekly summaries, insurance renewals,
-│   │                               #   daily tasks, proactive household checks (08:00 SGT)
+│   │   └── whatsapp_scheduler.py   # APScheduler, started in api/main.py — ALL scheduled work runs
+│   │                               #   here, not in the bot: per-household weekly summaries,
+│   │                               #   insurance renewals (09:00 SGT), daily tasks (07:00 SGT),
+│   │                               #   proactive household checks (08:00 SGT)
 │   ├── alembic/                    # Migration runner — see backend/migrations/README.md
 │   │   ├── env.py                  # reads SUPABASE_DB_URL, no ORM target_metadata (pure-SQL migrations)
 │   │   ├── script.py.mako          # template for `alembic revision`; downgrade() raises by default
@@ -321,10 +323,12 @@ POST /insurance (JWT auth) → inserted with household_id + created_by
     ↓
 GET /insurance → list active policies for household
 
-Daily 09:00 SGT cron in WhatsApp bot:
-    GET /internal/insurance/renewals (X-Internal-Key)
-    → returns policies renewing in 7 or 30 days
-    → sends reminder to household group JID
+Daily 09:00 SGT cron (services/whatsapp_scheduler.py's _check_insurance_renewals,
+in-process, no HTTP hop):
+    queries insurance_policies (is_active) whose renewal_date is exactly today + 30
+    or today + 7 days, joined to settings.group_jid
+    → send_text(group_jid, reminder) — queued; the bot delivers it (see
+      Weekly Summary Flow below for how queued messages reach WhatsApp)
 ```
 
 ### Household Tasks & Helper Flow
@@ -458,14 +462,27 @@ resume_from_confirmation (reads candidates from the row, clears it)
 ### Weekly Summary Flow
 
 ```
-node-cron (per-household schedule from settings)
+APScheduler in the backend (services/whatsapp_scheduler.py, in-process, no HTTP hop):
+refresh_summaries() runs every 5 min and (re)schedules one CronTrigger job per household
+with a group_jid — job id summary_<household_id>, from settings.summary_day /
+summary_hour / summary_timezone — and removes jobs for households that no longer qualify
+    ↓  at the household's scheduled time
+_send_weekly_summary(): settings.cutoff_mode picks
+    build_last7days_total() or build_week_total() (api/routers/messages.py)
+    ↓  + "Reply *paid* once reimbursed…" when there are receipts to pay
+services/whatsapp_client.send_text(group_jid, text) — appends to an in-memory
+    outgoing queue (and records the turn in the conversation transcript)
     ↓
-GET /summary/last7days?household_id=... (service key auth)
+the bot polls GET /internal/messages every 5s, which drains the queue
     ↓
-Format message with receipts, category totals, flagged count
-    ↓
-sock.sendMessage(groupJid, { text: ... })
+sock.sendMessage(groupJid, { text })
 ```
+
+**The bot schedules nothing.** It has no cron library; its only timers are pollers
+(see WhatsApp Bot → Key patterns). Every scheduled send — weekly summaries, insurance
+renewals, the daily chores message, proactive notifications — is decided in the backend
+and reaches WhatsApp through that same queue. One consequence: the queue is in-process
+memory, so a message queued just before a backend restart is lost before the bot polls it.
 
 ### Assistant Engagement Flow (when the bot is allowed to speak)
 
@@ -999,7 +1016,6 @@ One row per household, captured at `/chores/setup` onboarding. Drives the daily-
 | POST | `/internal/connected` | Bot | Signal connected + push group list |
 | GET | `/internal/qr-status` | Bot | Check/clear QR regeneration flag |
 | GET | `/internal/messages` | Bot | Pop queued messages (clears queue) |
-| GET | `/internal/insurance/renewals` | Bot | Policies renewing in 7 or 30 days |
 | GET | `/internal/help` | Bot | Capabilities summary (`registry.build_help_text()`) for `/help` |
 | POST | `/internal/graph-invoke` | Bot | Invoke `agents/homly_graph.py` for a WhatsApp message (text or image). Text calls also carry `sender_name`/`sender_phone`, `whatsapp_message_id`, and the `was_mentioned`/`is_reply_to_bot` addressing flags. Also loads and records the group's conversation transcript around the run — see Conversation Memory Flow |
 | GET | `/internal/reminders/due` | Bot | Poll for due `/remind` reminders |
@@ -1122,7 +1138,6 @@ process serves every household.
 ### Key patterns
 
 - **`groupMap`** — `Map<groupJid, {household_id, settings}>` — built on connect, refreshed every 5 min
-- **`cronJobs`** — `Map<household_id, CronJob>` — one cron per household, rescheduled when settings change
 - **`currentSock`** — module-level reference to the active Baileys socket, used by QR regeneration poller
 - **`api`** — shared axios instance carrying `X-Internal-Key` on every backend call. The bot holds
   **no** database credential: it used to build a service-role Supabase client for three things —
@@ -1130,7 +1145,10 @@ process serves every household.
   session — all of which now go through `/internal/settings`, `/internal/reminders` and
   `/internal/wa-auth/*`. Don't add one back; this process parses untrusted input from the public
   internet, so its blast radius should be the endpoints it can call, not the whole database.
-- **Daily renewal cron** — 09:00 SGT cron hits `/internal/insurance/renewals` and sends reminders to household groups
+- **Pollers, not crons** — the bot schedules nothing; every `setInterval` in `index.js` just polls the
+  backend: `/internal/messages` every 5s (delivers queued outbound messages, including all scheduled
+  sends), `/internal/reminders/due` every 60s, `/internal/qr-status` every 5s, plus `groupMap` (5 min)
+  and custom commands (2 min) refreshes. Scheduled work lives in `services/whatsapp_scheduler.py`
 - **`stripLeadingMentions(text)`** — strips a leading `@<phone>`/`@<name>` mention before any command match or
   `/internal/graph-invoke` call; without it, `@-mentioning` the bot broke every prefix-based match (custom
   commands, `/remind`, and `homly_graph.py`'s `classify_node` all check how the string *starts*)
